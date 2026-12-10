@@ -102,8 +102,19 @@ const SOURCES: [Source; 3] = [
 
 const SAFECRACKER_SOURCE_URL: &str =
     "https://raw.githubusercontent.com/pushfoo/Octo-Safecracker/main/main.8o";
+/// The Silicon8 build of Alien Inv8sion, *not* the `-octo` build. The two
+/// files in Timendus/alien-inv8sion `bin/` differ in exactly two lines of
+/// `display-copy`: the Silicon8 build selects planes 4 and 8 for the third
+/// and fourth layers, while the `-octo` build selects plane 1 again, so it
+/// degrades gracefully to the two planes of a stock XO-CHIP interpreter and
+/// its framebuffer only ever holds indices 0-3. Pairing that build with the
+/// 16-colour Silicon8 palette renders those indices black / white / light
+/// gray / dark gray — a black-and-white game, the regression seen on
+/// 2026-12-10. Only this build uses all four bitplanes, so only it matches
+/// the Silicon8 palette. Verified by compiling both sources with the stock
+/// Octo compiler: each reproduces the matching prebuilt `.ch8` byte for byte.
 const ALIEN_INV8SION_SOURCE_URL: &str =
-    "https://raw.githubusercontent.com/Timendus/alien-inv8sion/main/bin/alien-inv8sion-octo.8o";
+    "https://raw.githubusercontent.com/Timendus/alien-inv8sion/main/bin/alien-inv8sion.8o";
 
 #[derive(Clone, Debug)]
 pub struct Game {
@@ -290,13 +301,13 @@ fn alien_inv8sion_game() -> Game {
         source: "Alien Inv8sion — Timendus".into(),
         download_url: ALIEN_INV8SION_SOURCE_URL.into(),
         profile: CompatibilityProfile::XoChip,
-        // No four-colour Octo palette: Alien Inv8sion uses all four
-        // bitplanes, so only the full 16-colour Silicon8 palette reproduces
-        // the warm yellow/orange/red demo colours. With `palette: None` the
-        // game previously ran on the host's generic 16 colours (cyan/green/
-        // pink), which is why Clément's screenshot did not look like the
-        // demo. The four Octo colours from `octo-config.json` would only
-        // cover indices 0-3 and must not be used here.
+        // No four-colour Octo palette: with the Silicon8 source below, Alien
+        // Inv8sion uses all four bitplanes, so only the full 16-colour
+        // Silicon8 palette reproduces the demo colours. The four Octo colours
+        // from `octo-config.json` would only cover indices 0-3 and must not
+        // be used here. (The `-octo` source must not be used either: it only
+        // draws planes 1 and 2, so the Silicon8 palette would render it in
+        // black and white — see `ALIEN_INV8SION_SOURCE_URL`.)
         palette: None,
         full_palette: Some(SILICON8_PALETTE),
         launch_kind: LaunchKind::OctoSource,
@@ -769,9 +780,26 @@ mod tests {
     }
 
     #[test]
+    fn alien_inv8sion_uses_the_four_plane_silicon8_source() {
+        // Regression test for the 2026-12-10 black-and-white screenshot: the
+        // `-octo` source only draws planes 1 and 2 in `display-copy`, so its
+        // framebuffer only holds indices 0-3, and the Silicon8 palette maps
+        // those to black / white / light gray / dark gray. Only the
+        // non-Octo build selects planes 4 and 8 for layers 3 and 4, which
+        // is what the full palette needs. The two sources differ in exactly
+        // those two `s8plane` lines.
+        let game = alien_inv8sion_game();
+        assert_eq!(
+            game.download_url,
+            "https://raw.githubusercontent.com/Timendus/alien-inv8sion/main/bin/alien-inv8sion.8o"
+        );
+        assert!(!game.download_url.contains("octo"));
+        assert_eq!(game.full_palette, Some(SILICON8_PALETTE));
+    }
+
+    #[test]
     fn alien_inv8sion_uses_silicon8_sixteen_colour_palette() {
         let game = alien_inv8sion_game();
-
         // The four Octo colours would only cover indices 0-3, so the game
         // must not carry one: its colours come from the full palette.
         assert_eq!(game.palette, None);

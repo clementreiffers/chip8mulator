@@ -575,21 +575,26 @@ const fn texture_needs_update(frame_changed: bool, palette_changed: bool) -> boo
 /// GPU texture.
 ///
 /// Alien Inv8sion renders its scene in software, then `display-copy`
-/// clears the screen and rebuilds it with 64 sprite draws. At 200 kHz the
-/// whole copy takes ~25 ms, so uploading the live framebuffer after every
-/// draw shows the copy half-finished (blanked screen, tiles missing). The
-/// XO-CHIP profile never waits for vblank after a draw, so there is no
-/// engine frame boundary to sync to; instead the host only presents a frame
-/// once no draw has happened for this long. Between two draws of one copy
-/// there are only a few dozen instructions (well under 1 ms at 200 kHz and
-/// above), while a finished frame then stays untouched for the rest of the
-/// game's ~0.5 s frame at 200 kHz (or ~6 ms of timer wait at 12 MHz), so
-/// 5 ms separates "copy in progress" from "frame complete" at every speed
-/// this game runs at. This is a heuristic, not a true vblank: a game whose
-/// copy draws were spaced more than 5 ms apart would still tear, and the
-/// fix does not make 200 kHz fluid — it only hides the half-drawn frames.
-/// At 200 kHz the game still runs at ~2 frames/s; full fluidity needs
-/// 1-12 MHz.
+/// clears the screen and rebuilds it with 64 sprite draws back to back
+/// (a few instructions apart — well under 1 ms at 200 kHz, not ~25 ms:
+/// the ~0.5 s of a game frame at 200 kHz is the software rendering into
+/// the RAM buffer before the copy). Uploading the live framebuffer after
+/// every draw used to show the copy half-finished (blanked screen, tiles
+/// missing). The XO-CHIP profile never waits for vblank after a draw, so
+/// there is no engine frame boundary to sync to; instead the host only
+/// presents a frame once no draw has happened for this long. A finished
+/// frame then stays untouched for the rest of the game's ~0.5 s frame at
+/// 200 kHz (or ~6 ms of timer wait at 12 MHz), so 5 ms separates "copy in
+/// progress" from "frame complete" at every speed this game runs at. This
+/// is a heuristic, not a true vblank: a game whose copy draws were spaced
+/// more than 5 ms apart would still tear, and the fix does not make
+/// 200 kHz fluid — it only hides the half-drawn frames. At 200 kHz the
+/// game still runs at ~2 frames/s; full fluidity needs 1-12 MHz.
+/// (The presenter was exonerated for the 2026-12-10 black-and-white
+/// regression: a headless replay showed the copy draws arrive back to
+/// back and the presenter uploading complete copies — the cause was the
+/// palette paired with the two-plane `-octo` source, see
+/// `ALIEN_INV8SION_SOURCE_URL`.)
 const FRAME_SETTLE: Duration = Duration::from_millis(5);
 
 /// Tracks whether a dirty frame is ready to be presented, holding it back
@@ -1078,6 +1083,32 @@ mod tests {
         assert_eq!(palette[1], egui::Color32::WHITE);
         assert_eq!(palette[4], egui::Color32::from_rgb(255, 0, 0));
         assert_eq!(palette[7], egui::Color32::from_rgb(255, 255, 0));
+    }
+
+    #[test]
+    fn two_plane_frames_render_in_grayscale_with_the_silicon8_palette() {
+        // Regression test for the 2026-12-10 black-and-white screenshot:
+        // the Silicon8 palette maps indices 0-3 to black, white, light gray
+        // and dark gray. A framebuffer that only ever holds those indices —
+        // exactly what the two-plane `-octo` build of Alien Inv8sion
+        // produces — therefore renders with no colour at all, however
+        // complete the frame is. Only indices 4 and above carry colour
+        // (red at 4, bordeaux at 8, teal at 15), which is what the
+        // four-plane Silicon8 source produces. This test pins that
+        // consequence, so a future source/palette mismatch shows up here
+        // instead of on a screenshot.
+        let game = game_with_palettes(None, Some(library::SILICON8_PALETTE));
+        let palette = palette_for_game(&DEFAULT_PALETTE, &game);
+        let image = frame_image(&[0, 1, 2, 3], (4, 1), &palette);
+        for pixel in &image.pixels {
+            assert_eq!(pixel.r(), pixel.g());
+            assert_eq!(pixel.g(), pixel.b());
+        }
+        // ... while a four-plane frame does carry colour.
+        let image = frame_image(&[0, 1, 4, 8, 15], (5, 1), &palette);
+        assert_eq!(image.pixels[2], egui::Color32::from_rgb(255, 0, 0));
+        assert_eq!(image.pixels[3], egui::Color32::from_rgb(128, 0, 0));
+        assert_eq!(image.pixels[4], egui::Color32::from_rgb(0, 128, 160));
     }
 
     #[test]
