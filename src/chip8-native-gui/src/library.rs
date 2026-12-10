@@ -67,6 +67,9 @@ pub struct Game {
     pub profile: CompatibilityProfile,
     pub palette: Option<Palette>,
     pub launch_kind: LaunchKind,
+    /// Recommended CPU speed in cycles per second, when the game needs more
+    /// than the default 700 Hz. `None` keeps the default speed.
+    pub cpu_hz: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +229,7 @@ fn safecracker_game() -> Game {
         profile: CompatibilityProfile::XoChip,
         palette: None,
         launch_kind: LaunchKind::OctoSource,
+        cpu_hz: None,
     }
 }
 
@@ -237,6 +241,10 @@ fn alien_inv8sion_game() -> Game {
         profile: CompatibilityProfile::XoChip,
         palette: None,
         launch_kind: LaunchKind::OctoSource,
+        // The game renders its scene in software (about 115 000 instructions
+        // per game frame), so it looks frozen at the default 700 Hz. This is
+        // the `tickrate` from the game's own octo-config.json.
+        cpu_hz: Some(200_000),
     }
 }
 
@@ -285,6 +293,7 @@ fn fetch_source(client: &reqwest::blocking::Client, source: Source) -> Result<Ve
                 } else {
                     LaunchKind::BinaryRom
                 },
+                cpu_hz: None,
             }
         })
         .collect())
@@ -665,6 +674,7 @@ mod tests {
             profile: CompatibilityProfile::XoChip,
             palette: None,
             launch_kind: LaunchKind::OctoSource,
+            cpu_hz: None,
         };
         assert_eq!(game.name, "Murder");
         assert_eq!(game.profile, CompatibilityProfile::XoChip);
@@ -691,6 +701,15 @@ mod tests {
         assert_eq!(game.download_url, ALIEN_INV8SION_SOURCE_URL);
         assert_eq!(game.profile, CompatibilityProfile::XoChip);
         assert_eq!(game.launch_kind, LaunchKind::OctoSource);
+        // The game's own octo-config.json runs it at 200 kHz; at the default
+        // 700 Hz a single game frame takes about 115 000 instructions, so the
+        // game looks frozen after the title screen.
+        assert_eq!(game.cpu_hz, Some(200_000));
+    }
+
+    #[test]
+    fn safecracker_keeps_the_default_cpu_speed() {
+        assert_eq!(safecracker_game().cpu_hz, None);
     }
 
     #[test]
@@ -736,6 +755,7 @@ mod tests {
             profile: CompatibilityProfile::OriginalChip8,
             palette: None,
             launch_kind: LaunchKind::BinaryRom,
+            cpu_hz: None,
         };
         library
             .sender

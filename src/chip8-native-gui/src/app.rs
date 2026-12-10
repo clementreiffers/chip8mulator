@@ -11,7 +11,12 @@ use crate::debug::{DebugState, TraceEntry};
 
 pub const DEFAULT_CPU_HZ: u32 = 700;
 pub const MIN_CPU_HZ: u32 = 60;
-pub const MAX_CPU_HZ: u32 = 2_000;
+/// XO-CHIP games that render their scene in software need far more than the
+/// classic 700 Hz: Alien Inv8sion executes about 115 000 instructions per
+/// game frame, so it is frozen at 2 000 Hz and needs the 200 kHz tickrate from
+/// its own `octo-config.json`. Its author runs it at 12 MHz in Silicon8, so
+/// the ceiling allows that speed for users who want the full frame rate.
+pub const MAX_CPU_HZ: u32 = 12_000_000;
 const MAX_ELAPSED: Duration = Duration::from_millis(100);
 
 pub struct App {
@@ -332,6 +337,10 @@ mod tests {
         assert_eq!(app.cpu_hz(), 1_200);
         app.advance(Duration::from_millis(1)).expect("valid ROM");
         assert_eq!(app.chip8.registers()[0], 1);
+
+        // Alien Inv8sion's recommended 200 kHz must be within the range.
+        app.set_cpu_hz(200_000);
+        assert_eq!(app.cpu_hz(), 200_000);
 
         app.set_cpu_hz(1);
         assert_eq!(app.cpu_hz(), MIN_CPU_HZ);
