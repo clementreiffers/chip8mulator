@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchGames } from "./catalogue";
+import { fetchGames, SILICON8_PALETTE } from "./catalogue";
 
 describe("fetchGames", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -15,6 +15,8 @@ describe("fetchGames", () => {
     expect(games.map(game => game.name)).toEqual(["Alien Inv8sion", "Basic", "Colour Demo"]);
     expect(games.find(game => game.name === "Colour Demo")).toMatchObject({ profile: "xochip", palette: ["#000000", "#111111", "#222222", "#333333"] });
     expect(games.find(game => game.name === "Alien Inv8sion")).toMatchObject({ cpuHz: 200_000 });
+    expect(games.find(game => game.name === "Alien Inv8sion")?.fullPalette).toEqual(SILICON8_PALETTE);
     expect(games.find(game => game.name === "Basic")?.cpuHz).toBeUndefined();
+    expect(games.find(game => game.name === "Basic")?.fullPalette).toBeUndefined();
   });
 });

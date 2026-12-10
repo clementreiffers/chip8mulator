@@ -1,6 +1,26 @@
 export type Profile = "chip8" | "chip48" | "modern" | "schip10" | "schip11" | "schipc" | "schip-modern" | "superchip" | "xochip";
 export type Palette = [string, string, string, string];
-export interface Game { name: string; source: string; url: string; profile: Profile; palette?: Palette; cpuHz?: number; }
+export interface Game { name: string; source: string; url: string; profile: Profile; palette?: Palette; fullPalette?: FullPalette; cpuHz?: number; }
+
+/** A full 16-colour palette, one colour per 4-bit plane combination. */
+export type FullPalette = [string, string, string, string, string, string, string, string, string, string, string, string, string, string, string, string];
+
+/**
+ * Silicon8's fixed 16-colour palette, the colours Alien Inv8sion was
+ * designed for. Source: Timendus/silicon8, `src/silicon8/cpu.go` — the
+ * XO-CHIP palette registers `cpu.palette = [16]uint8{0x00, 0xFF, 0xB6,
+ * 0x6D, 0xE0, 0x1C, 0x03, 0xFC, 0x80, 0x10, 0x02, 0x90, 0xE3, 0x1F,
+ * 0x82, 0x12}` (RGB332) — decoded to RGB888 by `RenderToDisplayBuffer`
+ * in `src/silicon8/display.go`. The game's own `octo-config.json`
+ * colours (#996600/#FFCC00/#FF6600/#662200) are only Octo's two-plane
+ * fallback and must not be used for indices 4-15.
+ */
+export const SILICON8_PALETTE: FullPalette = ["#000000", "#ffffff", "#a0a0a0", "#606060", "#ff0000", "#00ff00", "#0000ff", "#ffff00", "#800000", "#008000", "#0000a0", "#808000", "#ff00ff", "#00ffff", "#8000a0", "#0080a0"];
+
+function fullPaletteFor(name: string): FullPalette | undefined {
+  if (name === "Alien Inv8sion") return SILICON8_PALETTE;
+  return undefined;
+}
 
 const SOURCES: Array<{ name: string; repository: string; revision: string; prefix: string; catalogue?: string }> = [
   { name: "CHIP-8 Archive — John Earnest", repository: "JohnEarnest/chip8Archive", revision: "master", prefix: "roms/", catalogue: "programs.json" },
@@ -43,7 +63,7 @@ export async function fetchGames(): Promise<{ games: Game[]; errors: string[] }>
     const catalogue = catalogueResponse?.ok ? await catalogueResponse.json() as Catalogue : {};
     return tree.tree.filter(entry => entry.type === "blob" && entry.path.startsWith(source.prefix) && entry.path.toLowerCase().endsWith(".ch8")).map(entry => {
       const name = title(entry.path); const catalogued = catalogue[name]; const profile = profileFor(entry.path, catalogued);
-      return { name, source: source.name, profile, palette: profile === "xochip" ? paletteFor(catalogued) : undefined, cpuHz: cpuHzFor(name), url: `https://raw.githubusercontent.com/${source.repository}/${source.revision}/${entry.path}` } satisfies Game;
+      return { name, source: source.name, profile, palette: profile === "xochip" ? paletteFor(catalogued) : undefined, fullPalette: fullPaletteFor(name), cpuHz: cpuHzFor(name), url: `https://raw.githubusercontent.com/${source.repository}/${source.revision}/${entry.path}` } satisfies Game;
     });
   }));
   const games = results.flatMap(result => result.status === "fulfilled" ? result.value : []);
