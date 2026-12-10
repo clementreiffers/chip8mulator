@@ -410,11 +410,11 @@ dependencies = [
 
 [[package]]
 name = "chip8-engine"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "chip8-native-gui"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bollard",
  "bytemuck",

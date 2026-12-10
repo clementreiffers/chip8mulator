@@ -16,6 +16,52 @@ const USER_AGENT: &str = "chip8-native-gui ROM library";
 
 pub type Palette = [[u8; 3]; 4];
 
+/// A full 16-colour palette, one RGB colour per 4-bit plane combination
+/// (index 0-15). Needed by XO-CHIP games that use all four bitplanes, such
+/// as Alien Inv8sion: the four Octo colours (`Palette`) only cover indices
+/// 0-3, so they cannot reproduce such a game's colours.
+///
+/// Alien Inv8sion's 16 colours are Silicon8's fixed palette, *not* the four
+/// colours from the game's own `octo-config.json` (`#996600`, `#FFCC00`,
+/// `#FF6600`, `#662200`): those are Octo's two-plane fallback, used when the
+/// game degrades gracefully in a stock XO-CHIP interpreter. In Silicon8 the
+/// game runs with the interpreter's fixed 16 colours.
+///
+/// Source: Timendus/silicon8, `src/silicon8/cpu.go` — the XO-CHIP palette
+/// registers are `cpu.palette = [16]uint8{0x00, 0xFF, 0xB6, 0x6D, 0xE0,
+/// 0x1C, 0x03, 0xFC, 0x80, 0x10, 0x02, 0x90, 0xE3, 0x1F, 0x82, 0x12}`
+/// (RGB332), and `src/silicon8/display.go` (`RenderToDisplayBuffer`)
+/// converts each RGB332 entry to RGB888 with the maps `[0x00, 0x20, 0x40,
+/// 0x60, 0x80, 0xA0, 0xC0, 0xFF]` (3-bit channels) and `[0x00, 0x60, 0xA0,
+/// 0xFF]` (2-bit blue channel). The values below are that exact conversion;
+/// the `xo-chip-colour-proposal.md` table in the same repository ("Silicon8
+/// palette v1.0") lists the same palette with rounded hexes (for example
+/// `#AAAAAA` where the code gives `#A0A0A0`); the code wins.
+pub type FullPalette = [[u8; 3]; 16];
+
+/// Silicon8's fixed 16-colour palette, decoded from its RGB332 palette
+/// registers (see `FullPalette`). Index order is the 4-bit plane
+/// combination: bit 0 is plane 1, bit 3 is plane 4, exactly like the
+/// emulator's framebuffer pixel values.
+pub const SILICON8_PALETTE: FullPalette = [
+    [0x00, 0x00, 0x00], // 0: black
+    [0xFF, 0xFF, 0xFF], // 1: white
+    [0xA0, 0xA0, 0xA0], // 2: light gray
+    [0x60, 0x60, 0x60], // 3: dark gray
+    [0xFF, 0x00, 0x00], // 4: red
+    [0x00, 0xFF, 0x00], // 5: green
+    [0x00, 0x00, 0xFF], // 6: blue
+    [0xFF, 0xFF, 0x00], // 7: yellow
+    [0x80, 0x00, 0x00], // 8: bordeaux
+    [0x00, 0x80, 0x00], // 9: olive green
+    [0x00, 0x00, 0xA0], // 10: navy
+    [0x80, 0x80, 0x00], // 11: olive yellow
+    [0xFF, 0x00, 0xFF], // 12: magenta
+    [0x00, 0xFF, 0xFF], // 13: cyan
+    [0x80, 0x00, 0xA0], // 14: purple
+    [0x00, 0x80, 0xA0], // 15: ocean teal
+];
+
 /// A public, versioned collection of playable ROMs or Octo source files.
 #[derive(Clone, Copy)]
 struct Source {
@@ -66,6 +112,10 @@ pub struct Game {
     pub download_url: String,
     pub profile: CompatibilityProfile,
     pub palette: Option<Palette>,
+    /// Full 16-colour palette for games that use all four XO-CHIP
+    /// bitplanes. Takes precedence over `palette` when set; games without
+    /// either keep the host's default palette.
+    pub full_palette: Option<FullPalette>,
     pub launch_kind: LaunchKind,
     /// Recommended CPU speed in cycles per second, when the game needs more
     /// than the default 700 Hz. `None` keeps the default speed.
@@ -228,6 +278,7 @@ fn safecracker_game() -> Game {
         download_url: SAFECRACKER_SOURCE_URL.into(),
         profile: CompatibilityProfile::XoChip,
         palette: None,
+        full_palette: None,
         launch_kind: LaunchKind::OctoSource,
         cpu_hz: None,
     }
@@ -239,7 +290,15 @@ fn alien_inv8sion_game() -> Game {
         source: "Alien Inv8sion — Timendus".into(),
         download_url: ALIEN_INV8SION_SOURCE_URL.into(),
         profile: CompatibilityProfile::XoChip,
+        // No four-colour Octo palette: Alien Inv8sion uses all four
+        // bitplanes, so only the full 16-colour Silicon8 palette reproduces
+        // the warm yellow/orange/red demo colours. With `palette: None` the
+        // game previously ran on the host's generic 16 colours (cyan/green/
+        // pink), which is why Clément's screenshot did not look like the
+        // demo. The four Octo colours from `octo-config.json` would only
+        // cover indices 0-3 and must not be used here.
         palette: None,
+        full_palette: Some(SILICON8_PALETTE),
         launch_kind: LaunchKind::OctoSource,
         // The game renders its scene in software (about 115 000 instructions
         // per game frame), so it looks frozen at the default 700 Hz. This is
@@ -288,6 +347,7 @@ fn fetch_source(client: &reqwest::blocking::Client, source: Source) -> Result<Ve
                 ),
                 profile,
                 palette,
+                full_palette: None,
                 launch_kind: if source.extension == ".8o" {
                     LaunchKind::OctoSource
                 } else {
@@ -673,6 +733,7 @@ mod tests {
             download_url: "https://example.invalid/Murder.8o".into(),
             profile: CompatibilityProfile::XoChip,
             palette: None,
+            full_palette: None,
             launch_kind: LaunchKind::OctoSource,
             cpu_hz: None,
         };
@@ -705,6 +766,62 @@ mod tests {
         // 700 Hz a single game frame takes about 115 000 instructions, so the
         // game looks frozen after the title screen.
         assert_eq!(game.cpu_hz, Some(200_000));
+    }
+
+    #[test]
+    fn alien_inv8sion_uses_silicon8_sixteen_colour_palette() {
+        let game = alien_inv8sion_game();
+
+        // The four Octo colours would only cover indices 0-3, so the game
+        // must not carry one: its colours come from the full palette.
+        assert_eq!(game.palette, None);
+        assert_eq!(game.full_palette, Some(SILICON8_PALETTE));
+        // Spot-check the colours that make the demo look warm instead of
+        // cyan/green: white text, red, green, blue and yellow.
+        let palette = game.full_palette.expect("full palette");
+        assert_eq!(palette[0], [0x00, 0x00, 0x00]);
+        assert_eq!(palette[1], [0xFF, 0xFF, 0xFF]);
+        assert_eq!(palette[4], [0xFF, 0x00, 0x00]);
+        assert_eq!(palette[5], [0x00, 0xFF, 0x00]);
+        assert_eq!(palette[6], [0x00, 0x00, 0xFF]);
+        assert_eq!(palette[7], [0xFF, 0xFF, 0x00]);
+    }
+
+    #[test]
+    fn silicon8_palette_matches_silicon8_rgb332_registers() {
+        // Decoded from Timendus/silicon8 `src/silicon8/cpu.go`
+        // (`cpu.palette = [16]uint8{0x00, 0xFF, 0xB6, 0x6D, 0xE0, 0x1C,
+        // 0x03, 0xFC, 0x80, 0x10, 0x02, 0x90, 0xE3, 0x1F, 0x82, 0x12}`)
+        // through the RGB332 -> RGB888 conversion in
+        // `src/silicon8/display.go` (`RenderToDisplayBuffer`). The proposal
+        // document rounds some of these hexes; the code values below win.
+        assert_eq!(
+            SILICON8_PALETTE,
+            [
+                [0x00, 0x00, 0x00],
+                [0xFF, 0xFF, 0xFF],
+                [0xA0, 0xA0, 0xA0],
+                [0x60, 0x60, 0x60],
+                [0xFF, 0x00, 0x00],
+                [0x00, 0xFF, 0x00],
+                [0x00, 0x00, 0xFF],
+                [0xFF, 0xFF, 0x00],
+                [0x80, 0x00, 0x00],
+                [0x00, 0x80, 0x00],
+                [0x00, 0x00, 0xA0],
+                [0x80, 0x80, 0x00],
+                [0xFF, 0x00, 0xFF],
+                [0x00, 0xFF, 0xFF],
+                [0x80, 0x00, 0xA0],
+                [0x00, 0x80, 0xA0],
+            ]
+        );
+    }
+
+    #[test]
+    fn safecracker_keeps_no_palette() {
+        assert_eq!(safecracker_game().palette, None);
+        assert_eq!(safecracker_game().full_palette, None);
     }
 
     #[test]
@@ -754,6 +871,7 @@ mod tests {
             download_url: "https://example.invalid/example.ch8".into(),
             profile: CompatibilityProfile::OriginalChip8,
             palette: None,
+            full_palette: None,
             launch_kind: LaunchKind::BinaryRom,
             cpu_hz: None,
         };

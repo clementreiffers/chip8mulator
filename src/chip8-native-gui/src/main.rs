@@ -5,7 +5,13 @@ mod input;
 mod library;
 mod renderer;
 
-use std::{error::Error, ffi::OsString, path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    error::Error,
+    ffi::OsString,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use app::{App, MAX_CPU_HZ, MIN_CPU_HZ};
 use chip8_engine::CompatibilityProfile;
@@ -80,6 +86,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     let mut frame_texture = None;
     let mut settings_open = false;
+    // Palette de départ (défaut, ou `--palette`) : chaque jeu repart de
+    // celle-ci, pour que la palette d'un jeu ne fuie pas vers le suivant.
+    let base_palette = palette;
+    let mut presenter = FramePresenter::new();
     let audio_state = audio::shared_state();
     let mut app = App::with_audio_state(rom, debug_mode, profile, Arc::clone(&audio_state))?;
     let mut library_view = LibraryView {
@@ -144,13 +154,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                                     if let Some(cpu_hz) = game.cpu_hz {
                                         loaded_app.set_cpu_hz(cpu_hz);
                                     }
-                                    if let Some(recommended_palette) = game.palette {
-                                        for (colour, [red, green, blue]) in
-                                            palette.iter_mut().take(4).zip(recommended_palette)
-                                        {
-                                            *colour = egui::Color32::from_rgb(red, green, blue);
-                                        }
-                                    }
+                                    palette = palette_for_game(&base_palette, &game);
                                     app = loaded_app;
                                     window.set_title(&format!("CHIP-8 — {}", game.name));
                                     library_view.open = false;
@@ -176,7 +180,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                             }
                         }
                         last_frame = now;
-                        let upload_frame = app.take_frame_dirty();
+                        if app.take_frame_dirty() {
+                            presenter.note_draw(now);
+                        }
+                        let upload_frame = presenter.upload_ready(now);
                         let raw_input = egui_state.take_egui_input(window.as_ref());
                         let mut debug_activated = false;
                         let output = egui_ctx.run_ui(raw_input, |ui| {
@@ -564,6 +571,81 @@ const fn texture_needs_update(frame_changed: bool, palette_changed: bool) -> boo
     frame_changed || palette_changed
 }
 
+/// Delay after the last draw before a dirty frame may be uploaded to the
+/// GPU texture.
+///
+/// Alien Inv8sion renders its scene in software, then `display-copy`
+/// clears the screen and rebuilds it with 64 sprite draws. At 200 kHz the
+/// whole copy takes ~25 ms, so uploading the live framebuffer after every
+/// draw shows the copy half-finished (blanked screen, tiles missing). The
+/// XO-CHIP profile never waits for vblank after a draw, so there is no
+/// engine frame boundary to sync to; instead the host only presents a frame
+/// once no draw has happened for this long. Between two draws of one copy
+/// there are only a few dozen instructions (well under 1 ms at 200 kHz and
+/// above), while a finished frame then stays untouched for the rest of the
+/// game's ~0.5 s frame at 200 kHz (or ~6 ms of timer wait at 12 MHz), so
+/// 5 ms separates "copy in progress" from "frame complete" at every speed
+/// this game runs at. This is a heuristic, not a true vblank: a game whose
+/// copy draws were spaced more than 5 ms apart would still tear, and the
+/// fix does not make 200 kHz fluid — it only hides the half-drawn frames.
+/// At 200 kHz the game still runs at ~2 frames/s; full fluidity needs
+/// 1-12 MHz.
+const FRAME_SETTLE: Duration = Duration::from_millis(5);
+
+/// Tracks whether a dirty frame is ready to be presented, holding it back
+/// while draws are still arriving (see `FRAME_SETTLE`).
+struct FramePresenter {
+    pending: bool,
+    last_draw_at: Option<Instant>,
+}
+
+impl FramePresenter {
+    fn new() -> Self {
+        Self {
+            pending: false,
+            last_draw_at: None,
+        }
+    }
+
+    fn note_draw(&mut self, now: Instant) {
+        self.pending = true;
+        self.last_draw_at = Some(now);
+    }
+
+    /// Returns true once, when a pending frame has had no draw for
+    /// `FRAME_SETTLE`. Returns false while a frame is still being drawn.
+    fn upload_ready(&mut self, now: Instant) -> bool {
+        if !self.pending {
+            return false;
+        }
+        let settled = self
+            .last_draw_at
+            .is_none_or(|at| now.duration_since(at) >= FRAME_SETTLE);
+        if settled {
+            self.pending = false;
+        }
+        settled
+    }
+}
+
+/// Palette to use when launching `game`, starting from the session's base
+/// palette. A full 16-colour palette replaces all entries; a four-colour
+/// Octo palette replaces only the first four; a game with neither keeps
+/// the base palette, so one game's colours never leak into the next.
+fn palette_for_game(base: &[egui::Color32; 16], game: &library::Game) -> [egui::Color32; 16] {
+    let mut palette = *base;
+    if let Some(full_palette) = game.full_palette {
+        for (colour, [red, green, blue]) in palette.iter_mut().zip(full_palette) {
+            *colour = egui::Color32::from_rgb(red, green, blue);
+        }
+    } else if let Some(recommended_palette) = game.palette {
+        for (colour, [red, green, blue]) in palette.iter_mut().take(4).zip(recommended_palette) {
+            *colour = egui::Color32::from_rgb(red, green, blue);
+        }
+    }
+    palette
+}
+
 fn frame_image(
     framebuffer: &[u8],
     dimensions: (usize, usize),
@@ -936,5 +1018,94 @@ mod tests {
         assert!(texture_needs_update(false, true));
         assert!(texture_needs_update(true, false));
         assert!(!texture_needs_update(false, false));
+    }
+
+    #[test]
+    fn frame_presenter_holds_back_a_frame_while_draws_arrive() {
+        let mut presenter = FramePresenter::new();
+        let now = Instant::now();
+        presenter.note_draw(now);
+
+        assert!(!presenter.upload_ready(now));
+        assert!(!presenter.upload_ready(now + Duration::from_millis(1)));
+        assert!(!presenter.upload_ready(now + Duration::from_millis(4)));
+        assert!(presenter.upload_ready(now + Duration::from_millis(5)));
+        // Uploading consumes the pending frame: no second upload.
+        assert!(!presenter.upload_ready(now + Duration::from_millis(6)));
+    }
+
+    #[test]
+    fn frame_presenter_restarts_the_settle_delay_on_each_draw() {
+        let mut presenter = FramePresenter::new();
+        let now = Instant::now();
+        presenter.note_draw(now);
+        assert!(!presenter.upload_ready(now + Duration::from_millis(4)));
+
+        // Another draw 4 ms later: the copy is still in progress.
+        presenter.note_draw(now + Duration::from_millis(4));
+        assert!(!presenter.upload_ready(now + Duration::from_millis(8)));
+        assert!(presenter.upload_ready(now + Duration::from_millis(9)));
+    }
+
+    #[test]
+    fn frame_presenter_uploads_nothing_without_a_draw() {
+        let mut presenter = FramePresenter::new();
+        assert!(!presenter.upload_ready(Instant::now()));
+    }
+
+    fn game_with_palettes(
+        palette: Option<library::Palette>,
+        full_palette: Option<library::FullPalette>,
+    ) -> library::Game {
+        library::Game {
+            name: "Test".into(),
+            source: "test".into(),
+            download_url: "https://example.invalid/test.ch8".into(),
+            profile: CompatibilityProfile::XoChip,
+            palette,
+            full_palette,
+            launch_kind: library::LaunchKind::BinaryRom,
+            cpu_hz: None,
+        }
+    }
+
+    #[test]
+    fn palette_for_game_applies_the_full_silicon8_palette_for_alien() {
+        let game = game_with_palettes(None, Some(library::SILICON8_PALETTE));
+        let palette = palette_for_game(&DEFAULT_PALETTE, &game);
+
+        assert_eq!(palette[0], egui::Color32::from_rgb(0, 0, 0));
+        assert_eq!(palette[1], egui::Color32::WHITE);
+        assert_eq!(palette[4], egui::Color32::from_rgb(255, 0, 0));
+        assert_eq!(palette[7], egui::Color32::from_rgb(255, 255, 0));
+    }
+
+    #[test]
+    fn palette_for_game_keeps_the_base_palette_for_games_without_a_palette() {
+        let game = game_with_palettes(None, None);
+        let base = [egui::Color32::from_rgb(1, 2, 3); 16];
+        assert_eq!(palette_for_game(&base, &game), base);
+    }
+
+    #[test]
+    fn palette_for_game_applies_a_four_colour_palette_to_the_first_four_entries_only() {
+        let game = game_with_palettes(Some([[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]]), None);
+        let palette = palette_for_game(&DEFAULT_PALETTE, &game);
+
+        assert_eq!(palette[0], egui::Color32::from_rgb(1, 2, 3));
+        assert_eq!(palette[3], egui::Color32::from_rgb(10, 11, 12));
+        assert_eq!(palette[4], DEFAULT_PALETTE[4]);
+    }
+
+    #[test]
+    fn palette_for_game_prefers_the_full_palette_over_the_four_colour_one() {
+        let game = game_with_palettes(
+            Some([[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]]),
+            Some(library::SILICON8_PALETTE),
+        );
+        let palette = palette_for_game(&DEFAULT_PALETTE, &game);
+
+        assert_eq!(palette[0], egui::Color32::from_rgb(0, 0, 0));
+        assert_eq!(palette[1], egui::Color32::WHITE);
     }
 }
