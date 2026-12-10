@@ -1,6 +1,9 @@
 import type { Profile } from "./catalogue";
 import { loadWasm, type WasmBindings, type WasmChip8 } from "./wasm-loader";
-export const DEFAULT_CPU_HZ = 700, MIN_CPU_HZ = 60, MAX_CPU_HZ = 2000;
+// The author's Silicon8 runs Alien Inv8sion at 12 MHz; the ceiling must
+// allow that speed (and the game's own 200 kHz tickrate) instead of
+// clamping everything to 2 000 Hz, where the game looks frozen.
+export const DEFAULT_CPU_HZ = 700, MIN_CPU_HZ = 60, MAX_CPU_HZ = 12_000_000;
 export type TraceEntry = { pc: number; opcode: number; mnemonic: string; analysis: number; response?: number };
 export type RuntimeState = { frame: Uint8Array; width: number; height: number; halted: boolean; trace: TraceEntry[]; lastKey?: string };
 

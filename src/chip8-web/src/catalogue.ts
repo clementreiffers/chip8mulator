@@ -1,6 +1,6 @@
 export type Profile = "chip8" | "chip48" | "modern" | "schip10" | "schip11" | "schipc" | "schip-modern" | "superchip" | "xochip";
 export type Palette = [string, string, string, string];
-export interface Game { name: string; source: string; url: string; profile: Profile; palette?: Palette; }
+export interface Game { name: string; source: string; url: string; profile: Profile; palette?: Palette; cpuHz?: number; }
 
 const SOURCES: Array<{ name: string; repository: string; revision: string; prefix: string; catalogue?: string }> = [
   { name: "CHIP-8 Archive — John Earnest", repository: "JohnEarnest/chip8Archive", revision: "master", prefix: "roms/", catalogue: "programs.json" },
@@ -18,6 +18,14 @@ function profileFor(path: string, entry?: Catalogue[string]): Profile {
   if (platform === "modern") return "modern";
   return "chip8";
 }
+// Alien Inv8sion renders its scene in software (about 115 000 instructions
+// per game frame), so it looks frozen at the default 700 Hz. 200 kHz is the
+// `tickrate` from the game's own octo-config.json; other games keep the
+// default. Mirrors the native library's per-game `cpu_hz`.
+function cpuHzFor(name: string): number | undefined {
+  return name === "Alien Inv8sion" ? 200_000 : undefined;
+}
+
 function paletteFor(entry?: Catalogue[string]): Palette | undefined {
   const options = entry?.options;
   if (!options?.backgroundColor || !options.fillColor || !options.fillColor2 || !options.blendColor) return undefined;
@@ -35,7 +43,7 @@ export async function fetchGames(): Promise<{ games: Game[]; errors: string[] }>
     const catalogue = catalogueResponse?.ok ? await catalogueResponse.json() as Catalogue : {};
     return tree.tree.filter(entry => entry.type === "blob" && entry.path.startsWith(source.prefix) && entry.path.toLowerCase().endsWith(".ch8")).map(entry => {
       const name = title(entry.path); const catalogued = catalogue[name]; const profile = profileFor(entry.path, catalogued);
-      return { name, source: source.name, profile, palette: profile === "xochip" ? paletteFor(catalogued) : undefined, url: `https://raw.githubusercontent.com/${source.repository}/${source.revision}/${entry.path}` } satisfies Game;
+      return { name, source: source.name, profile, palette: profile === "xochip" ? paletteFor(catalogued) : undefined, cpuHz: cpuHzFor(name), url: `https://raw.githubusercontent.com/${source.repository}/${source.revision}/${entry.path}` } satisfies Game;
     });
   }));
   const games = results.flatMap(result => result.status === "fulfilled" ? result.value : []);

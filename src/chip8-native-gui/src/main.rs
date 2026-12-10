@@ -140,7 +140,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                                 game.profile,
                                 app.audio_state(),
                             ) {
-                                Ok(loaded_app) => {
+                                Ok(mut loaded_app) => {
+                                    if let Some(cpu_hz) = game.cpu_hz {
+                                        loaded_app.set_cpu_hz(cpu_hz);
+                                    }
                                     if let Some(recommended_palette) = game.palette {
                                         for (colour, [red, green, blue]) in
                                             palette.iter_mut().take(4).zip(recommended_palette)
