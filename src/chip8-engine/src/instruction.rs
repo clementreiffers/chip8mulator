@@ -614,6 +614,39 @@ mod tests {
         assert_eq!(c.v[0], 0xE7);
     }
     #[test]
+    fn xochip_store_and_load_increment_i_by_x_plus_one() {
+        // Octo's reference emulator and Silicon8 both advance I by x + 1
+        // after Fx55/Fx65 for XO-CHIP programs; Alien Inv8sion's
+        // display-complex-sprite relies on it to walk its layer table.
+        let mut c = xochip(&[
+            0x60, 0x01, 0x61, 0x02, 0x62, 0x03, 0xA3, 0x00, 0xF2, 0x55, 0x60, 0x00, 0x61, 0x00,
+            0x62, 0x00, 0xA3, 0x00, 0xF2, 0x65,
+        ]);
+        run(&mut c, 5);
+        assert_eq!(&c.memory[0x300..0x303], &[1, 2, 3]);
+        assert_eq!(c.i, 0x303);
+        run(&mut c, 5);
+        assert_eq!((c.v[0], c.v[1], c.v[2]), (1, 2, 3));
+        assert_eq!(c.i, 0x303);
+    }
+    #[test]
+    fn xochip_load_walk_reads_layer_table_entries() {
+        // Replays the exact register walk Alien Inv8sion's
+        // display-complex-sprite performs to fetch one layer: header at
+        // 0x300 is [count 2, height 5, plane 4, ptr 0x0400, plane 1, ptr
+        // 0x0500]; walking to layer 1 must yield plane 1 and pointer
+        // 0x0500. Without the I increment after load, the walk reads the
+        // header itself and returns garbage.
+        let mut c = xochip(&[
+            0x60, 0x02, 0x61, 0x05, 0x62, 0x04, 0x63, 0x04, 0x64, 0x00, 0x65, 0x01, 0x66, 0x05,
+            0x67, 0x00, 0xA3, 0x00, 0xF7, 0x55, 0x6A, 0x01, 0xA3, 0x00, 0xF1, 0x65, 0xFA, 0x1E,
+            0xFA, 0x1E, 0xFA, 0x1E, 0xF0, 0x65, 0x85, 0x50, 0xF1, 0x65,
+        ]);
+        run(&mut c, 19);
+        assert_eq!(c.v[5], 1, "layer 1 plane");
+        assert_eq!((c.v[0], c.v[1]), (0x05, 0x00), "layer 1 pointer");
+    }
+    #[test]
     fn wait_for_key_and_key_skips_work() {
         let mut c = chip(&[0xF00A, 0xE09E, 0x6101]);
         assert!(c.step().expect("wait").waiting_for_key);

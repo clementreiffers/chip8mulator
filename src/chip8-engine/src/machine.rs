@@ -69,14 +69,13 @@ impl CompatibilityProfile {
     }
     pub(crate) const fn store_load_i_increment(self) -> StoreLoadIIncrement {
         match self {
-            Self::OriginalChip8 => StoreLoadIIncrement::XPlusOne,
+            Self::OriginalChip8 | Self::XoChip => StoreLoadIIncrement::XPlusOne,
             Self::Chip48 | Self::SuperChip10 => StoreLoadIIncrement::X,
             Self::Modern
             | Self::SuperChip11
             | Self::SuperChipCompatibility
             | Self::SuperChipModern
-            | Self::SuperChip
-            | Self::XoChip => StoreLoadIIncrement::None,
+            | Self::SuperChip => StoreLoadIIncrement::None,
         }
     }
     pub(crate) const fn jump_uses_vx(self) -> bool {
